@@ -200,19 +200,6 @@ pub(crate) fn reference_nodes<'a, 'input>(
     )
 }
 
-/// Table axes use the table as their base (`Parent.Speed` from create_table);
-/// direct Props references use the enclosing group.
-pub(crate) fn reference_scope<'a>(owner: &'a str, node: roxmltree::Node) -> &'a str {
-    if node.has_tag_name("Props") {
-        owner
-            .rsplit_once('.')
-            .map(|(group, _)| group)
-            .unwrap_or(owner)
-    } else {
-        owner
-    }
-}
-
 pub(crate) fn resolve_node_reference(
     owner: &str,
     node: roxmltree::Node,
