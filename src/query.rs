@@ -185,23 +185,24 @@ pub fn resolve_trigger(owner: &str, trigger: &str) -> Option<String> {
 /// `This.`/`Parent.`-anchored (or absolute) path to another component.
 pub const REFERENCE_ATTRS: [&str; 3] = ["Source", "Target", "NameTarget"];
 
-/// Reference-bearing elements under a component's Props. Table axis sources
-/// are nested under Axis and use the table itself as their relative scope.
-pub(crate) fn reference_nodes<'a, 'd>(
-    props: roxmltree::Node<'d, 'a>,
-) -> impl Iterator<Item = roxmltree::Node<'d, 'a>> {
+/// Reference-bearing nodes owned by one component, including nested table axes.
+pub(crate) fn reference_nodes<'a, 'input>(
+    props: roxmltree::Node<'a, 'input>,
+) -> impl Iterator<Item = roxmltree::Node<'a, 'input>> {
     std::iter::once(props).chain(
         props
             .children()
-            .filter(|node| node.has_tag_name("Axis"))
-            .flat_map(|axis| axis.children())
-            .filter(|node| matches!(node.tag_name().name(), "X" | "Y" | "Z")),
+            .filter(|n| n.has_tag_name("Axis"))
+            .flat_map(|axis| {
+                axis.children()
+                    .filter(|n| matches!(n.tag_name().name(), "X" | "Y" | "Z"))
+            }),
     )
 }
 
 pub(crate) fn resolve_node_reference(
     owner: &str,
-    node: roxmltree::Node<'_, '_>,
+    node: roxmltree::Node,
     value: &str,
 ) -> Option<String> {
     if node.has_tag_name("Props") {

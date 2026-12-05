@@ -269,7 +269,7 @@ const RESERVED_NAME_WORDS: &[&str] = &[
 /// callers split on `.` and check each segment. Empty / whitespace-only segments are
 /// the concern of the blank-name check (Check 8) and return `None` here so the two
 /// checks do not both fire on the same object.
-fn invalid_name_segment_reason(segment: &str) -> Option<String> {
+pub(crate) fn invalid_name_segment_reason(segment: &str) -> Option<String> {
     // Blank / whitespace-only is Check 8's territory; don't double-report.
     if segment.trim().is_empty() {
         return None;
