@@ -108,14 +108,16 @@ pub fn selected_module_xmls(
             }
             // Some exported module sets omit version attributes. Their exact selected
             // filename remains authoritative; reject mismatches when XML declares one.
-            for (attribute, selected_part) in ["VersionMajor", "VersionMinor", "VersionBuild"]
-                .iter()
-                .zip(selected_version)
-            {
-                if let Some(actual) = root.attribute(*attribute)
+            for (attribute, selected_part) in [
+                ("VersionMajor", &selected_version[0]),
+                ("VersionMinor", &selected_version[1]),
+                ("VersionBuild", &selected_version[2]),
+                ("BuildNumber", &selected_version[2]),
+            ] {
+                if let Some(actual) = root.attribute(attribute)
                     && (actual.is_empty()
                         || !actual.bytes().all(|byte| byte.is_ascii_digit())
-                        || normalise_version_part(actual) != selected_part)
+                        || normalise_version_part(actual) != *selected_part)
                 {
                     return Err(format!(
                         "{}: module metadata {attribute} does not match the selected version",
@@ -238,17 +240,19 @@ mod tests {
                 .xmls
                 .is_empty()
         );
-        std::fs::write(
-            &selected,
-            r#"<MoTecM1BuildModuleSet Name="Test Module" VersionBuild="4"/>"#,
-        )
-        .unwrap();
-        assert!(
-            selected_module_xmls(project, std::slice::from_ref(&dir))
-                .unwrap()
-                .xmls
-                .is_empty()
-        );
+        for attribute in ["VersionBuild", "BuildNumber"] {
+            std::fs::write(
+                &selected,
+                format!(r#"<MoTecM1BuildModuleSet Name="Test Module" {attribute}="4"/>"#),
+            )
+            .unwrap();
+            assert!(
+                selected_module_xmls(project, std::slice::from_ref(&dir))
+                    .unwrap()
+                    .xmls
+                    .is_empty()
+            );
+        }
         std::fs::write(&selected, "<broken>").unwrap();
         let malformed = selected_module_xmls(project, std::slice::from_ref(&dir))
             .unwrap()

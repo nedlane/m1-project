@@ -55,7 +55,11 @@ struct ModuleComponent {
     target_creation: Option<String>,
 }
 
-type ModuleTemplate = HashMap<String, ModuleComponent>;
+#[derive(Debug, Default)]
+struct ModuleTemplate {
+    components: HashMap<String, ModuleComponent>,
+    direct_channels_known: bool,
+}
 type ModuleCatalog = HashMap<String, ModuleTemplate>;
 
 fn module_catalog(module_xmls: &[&str]) -> Result<ModuleCatalog, EditError> {
@@ -83,7 +87,7 @@ fn module_catalog(module_xmls: &[&str]) -> Result<ModuleCatalog, EditError> {
                 continue;
             };
             let class_name = format!("{set_name}.{leaf_name}");
-            let mut template = ModuleTemplate::new();
+            let mut template = ModuleTemplate::default();
             let Some(list) = module
                 .children()
                 .find(|node| node.has_tag_name("ComponentStream"))
@@ -105,7 +109,7 @@ fn module_catalog(module_xmls: &[&str]) -> Result<ModuleCatalog, EditError> {
                 let props = component
                     .children()
                     .find(|child| child.has_tag_name("Props"));
-                template.insert(
+                template.components.insert(
                     relative_path.to_string(),
                     ModuleComponent {
                         tags: component_tags(component),
@@ -115,6 +119,14 @@ fn module_catalog(module_xmls: &[&str]) -> Result<ModuleCatalog, EditError> {
                     },
                 );
             }
+            // An inherited module can export children absent from its own stream.
+            template.direct_channels_known = module.attribute("Base")
+                == Some("BuiltIn.GroupCompound")
+                && list.children().filter(is_real_component).any(|node| {
+                    node.attribute("Name") == Some("Base")
+                        && node.attribute("Classname") == Some("BuiltIn.GroupCompound")
+                })
+                && !catalog.contains_key(&class_name);
             catalog.insert(class_name, template);
         }
     }
@@ -136,7 +148,7 @@ fn inherited_module_component<'a>(
                 .strip_prefix(instance_path)
                 .and_then(|tail| tail.strip_prefix('.'))
                 .unwrap_or("");
-            return template.get(relative_path);
+            return template.components.get(relative_path);
         }
         candidate = parent_of(instance_path);
     }
@@ -460,6 +472,25 @@ fn validate_with_catalog(
         let props = n.children().find(|c| c.has_tag_name("Props"));
         let trigger = props.and_then(|p| p.attribute("SelectedTrigger"));
         let inherited = inherited_module_component(nm, &class_by_path, module_catalog);
+        if classname == "BuiltIn.Channel"
+            && !n
+                .attribute("Caps")
+                .unwrap_or_default()
+                .split_whitespace()
+                .any(|cap| cap == "AutoCreated")
+            && let Some((parent, child)) = nm.rsplit_once('.')
+            && let Some(owner) = class_by_path.get(parent)
+            && let Some(template) = module_catalog.get(owner)
+            && template.direct_channels_known
+            && !template.components.contains_key(child)
+        {
+            findings.push(Finding {
+                level: FindingLevel::Error,
+                path: nm.to_string(),
+                message: format!("selected module class `{owner}` does not export channel `{child}`; declare the channel under a project-owned group"),
+                code: None,
+            });
+        }
         let tags = if component_overrides_tags(n) {
             component_tags(n)
         } else if classname == "BuiltIn.Reference"
@@ -1405,6 +1436,48 @@ mod tests {
         assert_eq!(unsupported.len(), 1, "{unsupported:?}");
         assert_eq!(unsupported[0].path, "Root.Input Resource.Value");
         assert!(unsupported[0].message.contains("Setup + Input"));
+    }
+
+    #[test]
+    fn direct_channels_require_an_export_on_known_module_groups() {
+        let project = project_with_components(
+            r#"
+            <Component Classname="MoTeC Input.Voltage" Name="Root.Switch"/>
+            <Component Classname="BuiltIn.Channel" Name="Root.Switch.State"/>
+            <Component Classname="BuiltIn.Channel" Name="Root.Switch.CAN Voltage"/>
+            <Component Classname="BuiltIn.Channel" Name="Root.Switch.Value"/>
+            <Component Classname="BuiltIn.Channel" Caps="AutoCreated" Name="Root.Switch.Generated"/>
+            <Component Classname="BuiltIn.GroupCompound" Name="Root.User"/>
+            <Component Classname="BuiltIn.Channel" Name="Root.User.State"/>
+        "#,
+        );
+        let module = r#"<MoTecM1BuildModuleSet Name="MoTeC Input">
+          <Modules><ModuleStream><List><Module Base="BuiltIn.GroupCompound" Name="Generic.Voltage">
+            <ComponentStream><List>
+              <Component Classname="BuiltIn.GroupCompound" Name="Base"/>
+              <Component Classname="BuiltIn.Channel" Name="Base.Value"/>
+            </List></ComponentStream>
+          </Module></List></ModuleStream></Modules></MoTecM1BuildModuleSet>"#;
+        let unsupported = |modules: &[&str]| {
+            validate_with_modules(&project, modules)
+                .unwrap()
+                .into_iter()
+                .filter(|f| f.message.contains("does not export channel"))
+                .map(|f| f.path)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            unsupported(&[module]),
+            ["Root.Switch.CAN Voltage", "Root.Switch.State"]
+        );
+        assert!(unsupported(&[]).is_empty());
+        assert!(unsupported(&[module, module]).is_empty());
+        assert!(
+            unsupported(
+                &[&module.replace("Base=\"BuiltIn.GroupCompound\"", "Base=\"Other.Base\"")]
+            )
+            .is_empty()
+        );
     }
 
     #[test]

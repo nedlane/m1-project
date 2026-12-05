@@ -91,8 +91,10 @@ and flags:
   `M1_MODULES_PATH`, or the standard Windows/WSL M1-Build installation. If
   module files are unavailable, project-local checks still run and a warning
   identifies the missing metadata and incomplete inherited checks. Warnings
-  preserve exit status 0; library export ownership validation remains limited
-  even when metadata is supplied. Enum channels exposed as an enabled State
+  preserve exit status 0. For a module based on `BuiltIn.GroupCompound`,
+  the validator rejects an explicitly declared direct child channel if the
+  selected module does not export its name. Nested children and inherited
+  module definitions have limited coverage. Enum channels exposed as an enabled State
   group's default value receive the same Normal-tag check (warning `1647`) as
   directly named State channels. `list-rates` and `list-security` expose the
   project's valid call-rate clocks and security groups (both project-specific —
