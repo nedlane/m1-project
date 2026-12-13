@@ -681,6 +681,9 @@ fn run(cli: &Cli) -> Result<ExitCode, Box<dyn std::error::Error>> {
     // general edit/write flow.
     if let RenameComponent { name, new_name, .. } = &cli.command {
         let (out, script_renames) = m1_project::rename_component(&xml, name, new_name)?;
+        if !script_renames.is_empty() {
+            check_script_owners(project, &xml, &script_renames)?;
+        }
         // On a real write the backing .m1scr files are renamed FIRST (with
         // rollback on partial failure), and the XML only after every rename
         // succeeded (#49): a failure at any point leaves the old, loadable
@@ -1107,6 +1110,39 @@ fn script_file_exists(path: &Path) -> Result<bool, Box<dyn std::error::Error>> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
         Err(e) => Err(format!("{}: {e}", path.display()).into()),
     }
+}
+
+/// The XML check catches identical names. Resolve existing paths as well so
+/// two spellings of one file cannot disconnect an owner on a case-insensitive volume.
+fn check_script_owners(
+    project: &Path,
+    xml: &str,
+    renames: &[m1_project::ScriptRename],
+) -> Result<(), Box<dyn std::error::Error>> {
+    let mut moving = std::collections::BTreeMap::new();
+    for rename in renames {
+        let path = checked_script_path(project, &rename.old)?;
+        if script_file_exists(&path)? {
+            moving.insert(std::fs::canonicalize(path)?, &rename.old);
+        }
+    }
+    for script in m1_project::script_components(xml)? {
+        if m1_project::validate_script_filename(&script.filename).is_err() {
+            continue;
+        }
+        let path = scripts_dir(project).join(&script.filename);
+        if path.try_exists()?
+            && let Some(owner) = moving.get(&std::fs::canonicalize(&path)?)
+            && **owner != script.filename
+        {
+            return Err(format!(
+                "backing script `{owner}` is also referenced as `{}` by another component",
+                script.filename
+            )
+            .into());
+        }
+    }
+    Ok(())
 }
 
 /// Validate the complete rename plan before any file is touched (#89): every

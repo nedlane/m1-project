@@ -307,6 +307,37 @@ fn renaming_a_shared_script_cannot_disconnect_another_component() {
 }
 
 #[test]
+fn case_variants_follow_the_script_volumes_filename_rules() {
+    let xml = project(
+        r#"<Component Classname="BuiltIn.FuncUserParam" Name="Root.F" Filename="Custom.m1scr"/><Component Classname="BuiltIn.FuncUserParam" Name="Root.H" Filename="custom.m1scr"/>"#,
+    );
+    let f = Fixture::new(&xml);
+    let scripts = f.0.join("Scripts");
+    std::fs::create_dir(&scripts).unwrap();
+    std::fs::write(scripts.join("Custom.m1scr"), "original").unwrap();
+    let shared = scripts.join("custom.m1scr").exists();
+    if !shared {
+        std::fs::write(scripts.join("custom.m1scr"), "other").unwrap();
+    }
+    let result = f.run(&["rename-component", "--name", "Root.F", "--new-name", "G"]);
+    if shared {
+        assert!(!result.status.success(), "{result:?}");
+        f.unchanged(&xml);
+        assert!(!scripts.join("G.m1scr").exists());
+        assert_eq!(
+            std::fs::read_to_string(scripts.join("custom.m1scr")).unwrap(),
+            "original"
+        );
+    } else {
+        assert!(result.status.success(), "{result:?}");
+        assert_eq!(
+            std::fs::read_to_string(scripts.join("custom.m1scr")).unwrap(),
+            "other"
+        );
+    }
+}
+
+#[test]
 fn upgrade_refuses_return_metadata_it_cannot_preserve() {
     for content in [
         "<Signature Name=\"\" ReturnType=\"f32\">\n <Params/>\n</Signature>",
