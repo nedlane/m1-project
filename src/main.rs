@@ -1,6 +1,6 @@
 //! `m1-project` CLI: structured, validated edits to a MoTeC M1 `Project.m1prj`.
 //!
-//! Each subcommand reads the project, applies one surgical mutation, and writes it
+//! Each edit reads the project, applies one surgical mutation, and writes it
 //! back in place — unless `--dry-run` (print the result to stdout, don't write) or
 //! `--stdout` (write to stdout instead of the file). Designed to be invoked by the
 //! editor extensions (m1-vscode, nvim-m1) so a developer never hand-edits the XML.
@@ -319,6 +319,25 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Compare project properties and optional calibrations. Exit 0 if equal,
+    /// 1 for differences, 2 for invalid inputs. Never writes either revision.
+    Diff {
+        /// Previous Project.m1prj.
+        #[arg(long)]
+        base: PathBuf,
+        /// Proposed Project.m1prj.
+        #[arg(long)]
+        project: PathBuf,
+        /// Previous .m1cfg. Supply both calibrations or neither.
+        #[arg(long, requires = "calibration")]
+        base_calibration: Option<PathBuf>,
+        /// Proposed .m1cfg.
+        #[arg(long, requires = "base_calibration")]
+        calibration: Option<PathBuf>,
+        /// Emit a JSON array of changed fields, including old and new values.
+        #[arg(long)]
+        json: bool,
+    },
     /// Validate the project for structural correctness (read-only; exit 1 on findings).
     Validate {
         #[arg(long)]
@@ -403,6 +422,7 @@ impl Command {
             | Command::SetCallRate { project, .. }
             | Command::ListRates { project, .. }
             | Command::ListSecurity { project, .. }
+            | Command::Diff { project, .. }
             | Command::Validate { project, .. }
             | Command::Format { project, .. }
             | Command::ListComponents { project, .. } => project,
@@ -416,7 +436,11 @@ fn main() -> ExitCode {
         Ok(code) => code,
         Err(e) => {
             eprintln!("error: {e}");
-            ExitCode::FAILURE
+            if matches!(cli.command, Command::Diff { .. }) {
+                ExitCode::from(2)
+            } else {
+                ExitCode::FAILURE
+            }
         }
     }
 }
@@ -453,6 +477,26 @@ fn run(cli: &Cli) -> Result<ExitCode, Box<dyn std::error::Error>> {
                 }
             }
             return Ok(ExitCode::SUCCESS);
+        }
+        Diff {
+            base,
+            project,
+            base_calibration,
+            calibration,
+            json,
+        } => {
+            let read = |path: &Path| {
+                m1_workspace::read_motec_xml(path).map_err(|e| format!("{}: {e}", path.display()))
+            };
+            let old_cfg = base_calibration.as_deref().map(read).transpose()?;
+            let new_cfg = calibration.as_deref().map(read).transpose()?;
+            let changes = m1_project::diff_projects(
+                &read(base)?,
+                &read(project)?,
+                old_cfg.as_deref().zip(new_cfg.as_deref()),
+            )?;
+            print_diff(&changes, *json)?;
+            return Ok(ExitCode::from(u8::from(!changes.is_empty())));
         }
         Validate {
             project,
@@ -818,6 +862,7 @@ fn run(cli: &Cli) -> Result<ExitCode, Box<dyn std::error::Error>> {
         SetCallRate { script, rate, .. } => m1_project::set_call_rate(&xml, script, rate)?,
         ListRates { .. }
         | ListSecurity { .. }
+        | Diff { .. }
         | Validate { .. }
         | ListComponents { .. }
         | Format { .. }
@@ -1166,6 +1211,52 @@ fn rollback_renames(project: &Path, done: &[m1_project::ScriptRename]) {
             eprintln!("Rolled back {} -> {}", from.display(), to.display());
         }
     }
+}
+
+/// Print only after both snapshots passed validation. Escape user-supplied
+/// strings in text mode too so each changed field stays on one line.
+fn print_diff(changes: &[m1_project::ProjectChange], json: bool) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut out = std::io::stdout().lock();
+    if json {
+        writeln!(out, "[")?;
+    }
+    for (index, change) in changes.iter().enumerate() {
+        let path = json_string(&change.path);
+        let field = json_string(&change.field);
+        let site = change.site.map(|[x, y, z]| format!("[{x},{y},{z}]"));
+        let before = json_string_or_null(change.before.as_deref());
+        let after = json_string_or_null(change.after.as_deref());
+        if json {
+            let comma = if index + 1 < changes.len() { "," } else { "" };
+            writeln!(
+                out,
+                "  {{\"change\":\"{}\",\"section\":\"{}\",\"path\":{path},\"field\":{field},\"site\":{},\"before\":{before},\"after\":{after}}}{comma}",
+                change.change(),
+                change.section,
+                site.as_deref().unwrap_or("null"),
+            )?;
+        } else {
+            writeln!(
+                out,
+                "{} {} {path} {field}{}  {before} -> {after}",
+                change.change(),
+                change.section,
+                site.unwrap_or_default(),
+            )?;
+        }
+    }
+    if json {
+        writeln!(out, "]")?;
+    } else {
+        let noun = if changes.len() == 1 {
+            "field"
+        } else {
+            "fields"
+        };
+        writeln!(out, "{} {noun} changed", changes.len())?;
+    }
+    out.flush()
 }
 
 /// Route the edited XML: `--stdout` prints the raw result, `--dry-run` prints

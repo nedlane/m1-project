@@ -43,6 +43,7 @@ m1-project create-channel --project Project.m1prj --name "Root.Driver.Throttle" 
 m1-project set-call-rate  --project Project.m1prj --script "Root.Engine.Control" --rate 100
 m1-project set-storage-class --project Project.m1prj --component "Root.Control.Menu" --storage-class flash
 m1-project rename-component --project Project.m1prj --name "Root.Old" --new-name "New"
+m1-project diff           --base old/Project.m1prj --project Project.m1prj
 m1-project validate       --project Project.m1prj          # read-only structural check
 m1-project validate       --project Project.m1prj --modules-dir "/path/to/M1/Build/Modules"
 m1-project validate       --project Project.m1prj --max-format 10108  # fail if a newer M1-Build migrated it
@@ -51,8 +52,7 @@ m1-project format         --project Project.m1prj --target 10108      # convert 
 m1-project list-components --project Project.m1prj --json  # machine-readable inventory
 ```
 
-The verbs fall into four groups — run `m1-project --help` for the full list
-and flags:
+Run `m1-project --help` for the full list of commands and flags.
 
 - **`create-*`** — channels, parameters, constants, tables, references,
   groups, and (scheduled) functions, including the backing `.m1scr` where
@@ -76,6 +76,8 @@ and flags:
   `validate --max-format <N>` to **fail CI** when a project's format exceeds
   the version the team has standardised on, so an accidental bump is caught in
   the PR instead of on someone's bench.
+- [`diff`](#compare-projects-and-calibrations) compares project properties
+  and optional calibration values by M1 path.
 - **`validate` / `list-components` / `list-rates` / `list-security`** —
   read-only queries. `validate` mirrors M1-Build's own structural findings
   (referencing its error numbers), so CI can catch what M1-Build would flag
@@ -119,11 +121,70 @@ Flash-backed channels persist only when reachable project code calls
 `System.Preserve()`. Keep that call at 1 Hz or slower. `m1-typecheck` reports
 flash-backed projects that have no reachable preserve call.
 
-Global flags: `--dry-run` previews the edit as a unified diff (and reports the
-side effects it would perform, like script renames) while `--stdout` prints
-the resulting XML for piping — neither touches any file. Without either, the
-file is edited in place (atomically). JSON output is available where it makes
-sense for scripting.
+For editing commands, `--dry-run` previews a unified diff and lists side
+effects such as script renames. Use `--stdout` to print the resulting XML
+for piping. Both flags leave files untouched. Without either flag, editing
+commands update the project atomically. Read-only queries never write files.
+
+## Compare projects and calibrations
+
+Use `diff` to review two revisions without opening or writing either project
+in M1 Build. Pass both calibration files to include parameter values, table
+breakpoints and body cells. To compare calibrations alone, pass the same
+project file to both project flags.
+
+```sh
+m1-project diff --base old/Project.m1prj --project new/Project.m1prj \
+  --base-calibration old/parameters.m1cfg --calibration new/parameters.m1cfg
+```
+
+A change to a single table cell and a change in access level look like this.
+
+```text
+changed calibration "Root.Demo.Map" "Body.Value"[1,0,0]  "30" -> "32"
+changed component "Root.Demo.Gain" "Props.Security"  "Tune" -> "Calibration"
+2 fields changed
+```
+
+Add `--json` for an array sorted by `section`, `path`, `field` and `site`.
+Each record has a `change` of `added`, `removed` or `changed`. The `before`
+and `after` values are strings, with `null` for a missing field. Each
+`site` is a zero-based `[x,y,z]` or `null` outside a table cell. Renames
+appear as removals and additions. Both reports can contain proprietary
+names and values. Keep them in a private checkout or job.
+
+Exit status is **0** for equal fields, **1** for differences and **2** for
+invalid arguments, I/O errors or ambiguous input. The command checks all
+inputs before printing any results and sends errors to stderr.
+
+The comparison covers the following fields.
+
+- `project` includes the project name, M1 Build version, file format, target
+  hardware and package version.
+- `component` includes component and `Props` attributes such as the script
+  filename, selected trigger, security and validation bounds. It also checks
+  default display settings, user tags, axis definitions and the ordered
+  parameter and return slots in function signatures. A legacy `ReturnType`
+  maps to the first return slot. The diff combines legacy `SelectedTags`
+  and `List.UserTags` into one case-insensitive set. An explicit empty set
+  still overrides inherited tags. Components outside the flat component
+  list and the organisation tree cause an error.
+- `calibration` includes cell values, types and units. Both `Demo.Gain` and
+  `Root.Demo.Gain` normally resolve to `Root.Demo.Gain`. If both names
+  occur in the project, an unqualified calibration entry is ambiguous.
+  Entries with no matching project component remain visible. A table
+  uses explicit `Site` coordinates. When a whole block omits coordinates,
+  the X index advances fastest, followed by Y and Z. Duplicate paths,
+  mixed addressing within a block, empty table cells and inconsistent table
+  shapes are errors. Empty parameter values from `m1-cfg-export` remain
+  distinct from missing parameters.
+
+The comparison ignores XML formatting, component order and the organisation
+tree. It compares floating-point and fixed-point decimal spellings exactly,
+so `2.50` and `2.5e0` match without rounding. Other cell values compare as
+trimmed text. It skips comments, type and module declarations, and script
+contents. Run `validate` separately for structural checks. Rust callers can
+use `diff_projects` with decoded project and configuration XML.
 
 ## Development
 

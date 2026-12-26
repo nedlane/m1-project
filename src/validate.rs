@@ -15,7 +15,7 @@ const CHANNEL_ONLY_TAGS: &[&str] = &["Normal", "Diagnostic", "Advanced", "Pin"];
 /// Type tags M1 Build accepts only on tunable objects and constants.
 const TUNABLE_ONLY_TAGS: &[&str] = &["Setup", "Tune"];
 
-fn component_tags(node: roxmltree::Node<'_, '_>) -> Vec<String> {
+pub(crate) fn component_tags(node: roxmltree::Node<'_, '_>) -> Vec<String> {
     let Some(props) = node.children().find(|c| c.has_tag_name("Props")) else {
         return Vec::new();
     };
@@ -42,7 +42,7 @@ fn component_tags(node: roxmltree::Node<'_, '_>) -> Vec<String> {
     tags
 }
 
-fn component_overrides_tags(node: roxmltree::Node<'_, '_>) -> bool {
+pub(crate) fn component_overrides_tags(node: roxmltree::Node<'_, '_>) -> bool {
     node.children()
         .find(|child| child.has_tag_name("Props"))
         .is_some_and(|props| {
