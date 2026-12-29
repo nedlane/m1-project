@@ -29,6 +29,7 @@
 //! - [`set_call_rate`] — point a script's `SelectedTrigger` at an `On <N>Hz` clock.
 //! - [`validate`] — read-only check for structural violations.
 //! - [`list_components`] — enumerate every component in document order.
+//! - [`diff_projects`] compares project properties and optional calibration cells.
 
 use std::fmt;
 
@@ -83,6 +84,7 @@ impl std::error::Error for EditError {}
 // Do NOT "optimise" this into a single helper that owns the `Document` and hands
 // back a `Node`: it cannot compile, and the rebinds here (`let xml =
 // ensure_props(...)?;`) would only make the lifetime tangle worse.
+mod diff;
 mod edits;
 mod format;
 mod modules;
@@ -90,6 +92,7 @@ mod query;
 mod validate;
 mod xml;
 
+pub use diff::{ProjectChange, diff_projects};
 pub use edits::{
     ScriptRename, TableAxis, add_tag, create_channel, create_constant, create_function,
     create_group, create_parameter, create_reference, create_scheduled_function, create_table,
